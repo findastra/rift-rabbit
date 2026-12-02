@@ -25,3 +25,5 @@ Desktop appearance revision by OpenAI Codex (GPT-6), 2026-10-11. See https://raw
 
 Pictures moved to the hub (one art source, Flash Audit A58, Astra 2026-10-18): every picture of Rift Rabbit lives only in [findastra/astras-pet-os](https://github.com/findastra/astras-pet-os) (`desktop-art/rift-rabbit/`); this repo links to them and keeps no copy, so change a picture there, never here. By Claude Opus 5.5 (`claude-opus-5-5`), 2026-10-18.
 The launcher (`rift-rabbit-20261024.cs`, `vr-launch-20261024.cs`), built by Claude Opus 5.5 (`claude-opus-5-5`), 2026-10-24.
+
+Shared original yellow-phone shell and Pet Collar UI by OpenAI Codex (GPT-6), 2026-10-15. Coins retired by owner. Existing program/host behavior is preserved; shared disconnected controls do not establish an L3 connection.
