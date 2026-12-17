@@ -49,6 +49,13 @@ until 2026-11-21), and the launcher does it in her order:
 1. SteamVR's add-ons for the mode: Space Override on only in x.2, Space Sync on only in x.3, QuestLHSync
    ([CreoleVR/QuestLHSync](https://github.com/CreoleVR/QuestLHSync)) on only in x.4, so no two of them move the
    Lighthouse devices at once. SteamVR reads them when it starts, so this happens before anything can start SteamVR.
+   With the **openhouse** tick on (Astra, 2026-12-16: "put it in Rift Rabbit's Wonderland Launchpad as another launch
+   option"), the next step checks that [openhouse](https://github.com/YusufOzmen01/openhouse) (MIT), an open-source
+   replacement for SteamVR's Lighthouse tracking driver, is the driver SteamVR has. It works under every mode, so it is
+   a tick, not a sixth mode. The launcher only reads SteamVR's `drivers\lighthouse\bin\win64\driver_lighthouse.dll`
+   for the line every openhouse driver carries, and never changes it: Install Driver and Uninstall Driver stay in
+   openhouse's own installer. A launch whose tick does not match the driver SteamVR has stops before anything opens and
+   says which button to press.
 2. The streamer (Virtual Desktop, Meta Horizon Link, or Steam for Steam Link).
 3. The headset and the streamer on it are her side: the step waits until SteamVR sees the headset, or until she presses
    **Next**.
@@ -71,7 +78,8 @@ from SteamVR's own log (`Steam\logs\vrserver.txt`), read only.
 
 - **This PC only.** It listens on 127.0.0.1 (a loopback socket, so nothing off the PC can reach it), refuses a request
   from any web site, and needs the code from its settings file. It takes only the page's fixed values (headset, mode,
-  streamer, Double choice, Object Track VR object, OSCGoesBrrr, Woojer vest), never a program name or a command.
+  streamer, Double choice, Object Track VR object, OSCGoesBrrr, Woojer vest, the openhouse tick), never a program name
+  or a command.
 - **Its settings**, never committed: `Documents\Astra's PetOS Data\rift-rabbit\vr-launch-settings-20261024.json`: the
   port (47621), the code, which device is on each of her 29 spots, the two Double pairs, and where DoubleHip DoubleChest
   Tracker is. The spots are hers (2026-10-25 drawing: 1 Right Foot [RF] to 27 Little Dance Hoop [LDH]); she sets them

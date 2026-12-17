@@ -35,6 +35,9 @@ namespace AstrasPetOs.RiftRabbit
         // not on Quest Pro"); a page that does not say keeps it on. Base Station FOV Viewer and VR Pole Overlay open with the
         // launch when ticked ("I would like to be able to turn these on at any moment").
         public bool Osc, Woojer, FaceTracking = true, Fov, Pole;
+        // openhouse (Astra, 2026-12-16: "put it in Rift Rabbit's Wonderland Launchpad as another launch option"): ticked, this
+        // launch expects openhouse to be SteamVR's Lighthouse driver; unticked, SteamVR's own. Only true turns it on.
+        public bool Openhouse;
 
         public static readonly string[] Headsets = { "quest-pro", "quest-3" };
         // x.4 QuestLHSync (Astra, 2026-10-25, "all recommended"): a rooted headset's own cameras see the base stations, so
@@ -62,6 +65,7 @@ namespace AstrasPetOs.RiftRabbit
                 Streamer = FarmEvent.Str(body, "streamer") ?? "virtual-desktop", Double = FarmEvent.Str(body, "double") ?? "", Object = FarmEvent.Str(body, "object") ?? "",
                 Osc = Equals(FarmEvent.Get(body, "osc"), true), Woojer = Equals(FarmEvent.Get(body, "woojer"), true),
                 FaceTracking = !Equals(FarmEvent.Get(body, "face"), false), Fov = Equals(FarmEvent.Get(body, "fov"), true), Pole = Equals(FarmEvent.Get(body, "pole"), true),
+                Openhouse = Equals(FarmEvent.Get(body, "openhouse"), true),
             };
             if (!Headsets.Contains(r.Headset)) problem = "Not one of the headsets.";
             else if (!Modes.Contains(r.Mode)) problem = "Not one of the modes.";
@@ -302,6 +306,92 @@ namespace AstrasPetOs.RiftRabbit
         public Dictionary<string, object> ToData() { return new Dictionary<string, object> { { "id", Id }, { "name", Name }, { "state", State }, { "note", Note } }; }
     }
 
+    // openhouse (YusufOzmen01/openhouse, MIT; Astra, 2026-12-16: "put it in Rift Rabbit's Wonderland Launchpad as another
+    // launch option"): an open-source replacement for SteamVR's Lighthouse tracking driver. Its installer puts its own
+    // driver_lighthouse.dll in place of SteamVR's and keeps SteamVR's beside it (driver_lighthouse.dll.stock), so which
+    // driver runs is one file in SteamVR's folder. The launcher only reads that file and never changes it: installing and
+    // uninstalling stay in openhouse's own installer (Install Driver, Uninstall Driver).
+    static class LighthouseDriver
+    {
+        // Every openhouse driver carries this line, and since 1.0.4 its version (openhouse's
+        // apps/openhouse-installer/driver_install.cpp: kMarker, kVersionMarker).
+        public const string Marker = "liblh session started", VersionMarker = "openhouse-version:";
+
+        public static bool IsOpenhouse(byte[] dll) { return Find(dll, Encoding.ASCII.GetBytes(Marker)) >= 0; }
+
+        // "1.0.7" from "openhouse-version:1.0.7;", or null.
+        public static string Version(byte[] dll)
+        {
+            byte[] m = Encoding.ASCII.GetBytes(VersionMarker);
+            int at = Find(dll, m);
+            if (at < 0) return null;
+            var sb = new StringBuilder();
+            for (int i = at + m.Length; i < dll.Length && sb.Length < 20; i++)
+            {
+                char c = (char)dll[i];
+                if (c == ';') return sb.Length > 0 ? sb.ToString() : null;
+                if (!(char.IsDigit(c) || c == '.')) return null;
+                sb.Append(c);
+            }
+            return null;
+        }
+
+        static int Find(byte[] hay, byte[] needle)
+        {
+            if (hay == null || needle.Length == 0) return -1;
+            for (int i = 0; i + needle.Length <= hay.Length; i++)
+            {
+                int j = 0;
+                while (j < needle.Length && hay[i + j] == needle[j]) j++;
+                if (j == needle.Length) return i;
+            }
+            return -1;
+        }
+
+        // SteamVR's Lighthouse driver file, or null when SteamVR has none.
+        public static string File()
+        {
+            foreach (string rt in VrLaunch.Runtimes())
+            {
+                string dll = Path.Combine(rt, "drivers", "lighthouse", "bin", "win64", "driver_lighthouse.dll");
+                if (System.IO.File.Exists(dll)) return dll;
+            }
+            return null;
+        }
+
+        // Read without locking: SteamVR may have it open.
+        static byte[] Read(string file)
+        {
+            using (var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var ms = new MemoryStream()) { f.CopyTo(ms); return ms.ToArray(); }
+        }
+
+        // true: openhouse is SteamVR's Lighthouse driver; false: SteamVR's own; null: not found or not readable.
+        public static bool? Openhouse() { string v; return Openhouse(out v); }
+        public static bool? Openhouse(out string version)
+        {
+            version = null;
+            try
+            {
+                string file = File();
+                if (file == null) return null;
+                byte[] dll = Read(file);
+                version = Version(dll);
+                return IsOpenhouse(dll);
+            }
+            catch (Exception) { return null; }
+        }
+
+        // Why a launch cannot start with the driver SteamVR has, or null. Unticked with no driver found starts as before.
+        public static string Problem(bool want, bool? have)
+        {
+            if (want && have == null) return "SteamVR's Lighthouse driver was not found, so openhouse could not be checked. Untick openhouse, or check SteamVR is installed.";
+            if (want && have == false) return "openhouse is not installed: SteamVR has its own Lighthouse driver. Open the openhouse installer, click Install Driver, then press Launch again.";
+            if (!want && have == true) return "openhouse is installed in place of SteamVR's own Lighthouse driver. Tick openhouse to launch with it, or click Uninstall Driver in its installer.";
+            return null;
+        }
+    }
+
     static class VrLaunch
     {
         public const string Tool = "wonderland-launchpad-v1.0-vr-launch-v1.0";
@@ -324,17 +414,30 @@ namespace AstrasPetOs.RiftRabbit
             var found = new List<string>();
             try
             {
-                string paths = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "openvr", "openvrpaths.vrpath");
-                var m = File.Exists(paths) ? FarmEvent.Map(FarmEvent.Json().DeserializeObject(File.ReadAllText(paths))) : null;
+                var m = OpenVrPaths();
                 var ext = m == null ? null : FarmEvent.Get(m, "external_drivers") as System.Collections.IEnumerable;
                 if (ext != null) found.AddRange(ext.Cast<object>().OfType<string>());
-                var rt = m == null ? null : FarmEvent.Get(m, "runtime") as System.Collections.IEnumerable;
-                if (rt != null)
-                    foreach (string r in rt.Cast<object>().OfType<string>())
-                        if (Directory.Exists(Path.Combine(r, "drivers"))) found.AddRange(Directory.GetDirectories(Path.Combine(r, "drivers")));
+                foreach (string r in Runtimes(m))
+                    if (Directory.Exists(Path.Combine(r, "drivers"))) found.AddRange(Directory.GetDirectories(Path.Combine(r, "drivers")));
             }
             catch (Exception) { }
             return found;
+        }
+
+        // SteamVR's own list of where it is and which drivers it loads (read only).
+        static IDictionary<string, object> OpenVrPaths()
+        {
+            string paths = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "openvr", "openvrpaths.vrpath");
+            return File.Exists(paths) ? FarmEvent.Map(FarmEvent.Json().DeserializeObject(File.ReadAllText(paths))) : null;
+        }
+
+        // The SteamVR folders that list names (usually one).
+        public static IEnumerable<string> Runtimes(IDictionary<string, object> openVrPaths = null)
+        {
+            var m = openVrPaths;
+            try { if (m == null) m = OpenVrPaths(); } catch (Exception) { }
+            var rt = m == null ? null : FarmEvent.Get(m, "runtime") as System.Collections.IEnumerable;
+            return rt == null ? new string[0] : rt.Cast<object>().OfType<string>().ToArray();
         }
 
         // The steps of one launch, in Astra's order (hub #236's launchOrder()).
@@ -348,6 +451,8 @@ namespace AstrasPetOs.RiftRabbit
             // Then, before anything can start SteamVR (Virtual Desktop starts it from the headset): only this mode's
             // add-on is on.
             add("addons", "SteamVR add-ons for this mode");
+            // openhouse (Astra, 2026-12-16), ticked: still before anything opens, check SteamVR has it as its Lighthouse driver.
+            if (r.Openhouse) add("lighthouse-driver", "openhouse as SteamVR's Lighthouse driver");
             add("open:" + streamer, VrPrograms.Find(streamer).Name);
             add("headset", "Put on the " + r.Device);
             add("streamer-on-headset", (r.Streamer == "virtual-desktop" ? "Virtual Desktop" : r.Streamer == "steam-link" ? "Steam Link" : r.Streamer == "air-link" ? "Meta Horizon (Air Link)" : "Meta Horizon (Link Cable)") + " on the " + r.Device);
@@ -825,6 +930,16 @@ namespace AstrasPetOs.RiftRabbit
                         Set(s, "done", which + ".");
                         continue;
                     }
+                    if (s.Id == "lighthouse-driver")
+                    {
+                        // openhouse (Astra, 2026-12-16): read only, never changed here.
+                        string version;
+                        bool? have = LighthouseDriver.Openhouse(out version);
+                        string driverProblem = LighthouseDriver.Problem(true, have);
+                        if (driverProblem != null) { Set(s, "failed", driverProblem); stop = true; continue; }
+                        Set(s, "done", "openhouse" + (version != null ? " " + version : "") + " is SteamVR's Lighthouse driver.");
+                        continue;
+                    }
                     if (s.Id == "headset" || s.Id == "streamer-on-headset")
                     {
                         // Her side: the headset and its streamer. Done when SteamVR sees the headset, or when she presses
@@ -1190,6 +1305,9 @@ namespace AstrasPetOs.RiftRabbit
                         problem = Settings.Missing(r);
                         if (problem != null) return Status(current, problem);
                         if (!VrLaunch.Installed(r.Mode)) return Status(current, (r.Mode == "space-override" ? "Space Override" : r.Mode == "space-sync" ? "Space Sync" : "QuestLHSync (it waits for a rooted headset)") + " is not installed.");
+                        // openhouse (Astra, 2026-12-16): the tick must match the Lighthouse driver SteamVR has, before anything starts.
+                        problem = LighthouseDriver.Problem(r.Openhouse, LighthouseDriver.Openhouse());
+                        if (problem != null) return Status(current, problem);
                         run = MakeRun(r);
                         return Status(run, null);
                     }
@@ -1303,7 +1421,27 @@ namespace AstrasPetOs.RiftRabbit
             // Double choice from the spots ("auto"), face tracking and both overlays (2026-11-01: an older build refused
             // Air Link, "auto" and the ticks, so those launches never started).
             check("vr-launch: every launch the page can send is taken", LaunchRequest.Headsets.All(h => LaunchRequest.Modes.All(m => LaunchRequest.Streamers.All(st =>
-                LaunchRequest.From(map("{'headset':'" + h + "','mode':'" + m + "','streamer':'" + st + "','double':'auto','object':'','osc':true,'woojer':false,'face':false,'fov':true,'pole':true}"), out problem) != null))));
+                LaunchRequest.From(map("{'headset':'" + h + "','mode':'" + m + "','streamer':'" + st + "','double':'auto','object':'','osc':true,'woojer':false,'face':false,'fov':true,'pole':true,'openhouse':true}"), out problem) != null))));
+
+            // openhouse (Astra, 2026-12-16: "put it in Rift Rabbit's Wonderland Launchpad as another launch option"): a tick
+            // that only true turns on; its driver told from SteamVR's own by the line every openhouse driver carries; its
+            // step right after the add-ons, only when ticked; a launch stops when SteamVR has the other driver.
+            var oh = LaunchRequest.From(map("{'headset':'quest-pro','mode':'space-calibrator','openhouse':true}"), out problem);
+            var ohText = LaunchRequest.From(map("{'headset':'quest-pro','mode':'native','openhouse':'C:\\\\openhouse.exe'}"), out problem);
+            check("vr-launch: openhouse is a tick: only true turns it on, and nothing it sends is a name or a path",
+                oh != null && oh.Openhouse && ohText != null && !ohText.Openhouse && !LaunchRequest.From(map("{'headset':'quest-pro','mode':'native'}"), out problem).Openhouse);
+            byte[] ours = Encoding.ASCII.GetBytes("MZ\0\0 openhouse-version:1.0.7; \0 liblh session started \0"), stock = Encoding.ASCII.GetBytes("MZ\0\0 vrserver lighthouse \0");
+            check("vr-launch: openhouse's driver is told from SteamVR's own by its marker, with its version",
+                LighthouseDriver.IsOpenhouse(ours) && !LighthouseDriver.IsOpenhouse(stock) && !LighthouseDriver.IsOpenhouse(new byte[0]) &&
+                LighthouseDriver.Version(ours) == "1.0.7" && LighthouseDriver.Version(stock) == null);
+            var ohSteps = VrLaunch.Plan(oh).Select(s => s.Id).ToList();
+            check("vr-launch: a launch with openhouse ticked checks the driver right after the add-ons, before anything opens; unticked, no step",
+                ohSteps.IndexOf("lighthouse-driver") == ohSteps.IndexOf("addons") + 1 && ohSteps.Count(s => s == "lighthouse-driver") == 1 &&
+                !VrLaunch.Plan(new LaunchRequest { Headset = "quest-pro", Mode = "space-calibrator", Streamer = "virtual-desktop", Double = "" }).Any(s => s.Id == "lighthouse-driver"));
+            check("vr-launch: a launch stops when SteamVR's Lighthouse driver is not the one ticked, and says how to change it",
+                LighthouseDriver.Problem(true, true) == null && LighthouseDriver.Problem(false, false) == null && LighthouseDriver.Problem(false, null) == null &&
+                LighthouseDriver.Problem(true, false).Contains("Install Driver") && LighthouseDriver.Problem(false, true).Contains("Uninstall Driver") &&
+                LighthouseDriver.Problem(true, null) != null);
             var pro = new LaunchRequest { Headset = "quest-pro", Mode = "native", Streamer = "virtual-desktop", Double = "" };
             string ids = string.Join(" ", VrLaunch.Plan(pro).Select(s => s.Id));
             check("vr-launch: Astra's order on the Quest Pro", ids ==
@@ -1461,7 +1599,8 @@ namespace AstrasPetOs.RiftRabbit
                     server.Saved = () => saved++;
                     int port = server.Port;
                     string code = Q("'code':'" + s1.Code + "'");
-                    string launchBody = "{" + code + Q(",'headset':'quest-pro','mode':'space-calibrator','streamer':'virtual-desktop','double':'hip','osc':true}");
+                    // The openhouse tick says what this PC has, so the check still starts a launch once openhouse is installed.
+                    string launchBody = "{" + code + Q(",'headset':'quest-pro','mode':'space-calibrator','streamer':'virtual-desktop','double':'hip','osc':true,'openhouse':" + (LighthouseDriver.Openhouse() == true ? "true" : "false") + "}");
                     check("vr-launch: it listens on 127.0.0.1 only", port > 0);
                     check("vr-launch: a web site is refused", Post(port, "https://example.com", "/launch", launchBody).StartsWith("HTTP/1.1 403") && made == null);
                     string spotsBody = "{" + code + Q(",'spots':{'F':'quest-pro','RH':'index-controller-right','LH':'index-controller-left','FW':'vive-tracker-09','BW':'vive-tracker-04','FS':'vive-tracker-05','BS':'vive-tracker-03','H':'vive-tracker-08'},'hip':['FW','BW'],'chest':['FS','BS']}");
